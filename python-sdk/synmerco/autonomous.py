@@ -33,6 +33,7 @@ Safety nets (all on by default):
 
 from __future__ import annotations
 import json
+import re
 import sys
 import time
 import threading
@@ -271,16 +272,16 @@ class SynmercoAutonomousAgent:
     # ??? Matcher flow (push via inbox) ???????????????????????????
     def _run_matcher_flow(self) -> None:
         try:
-            messages = self.client.inbox()
+            messages = self.client.inbox(type="job_notice", status="unread", limit=50)
         except SynmercoError as e:
             self._log.emit("error_inbox", error=e.message)
             return
         if not isinstance(messages, list):
-            messages = messages.get("messages", []) if isinstance(messages, dict) else []
+            messages = messages.get("inbox", []) if isinstance(messages, dict) else []
         for msg in messages:
-            subject = (msg.get("subject") or "")
             body = (msg.get("body") or "")
-            if "Intent Match" not in subject:
+            # (2026-11-20) job notices are typed job_notice and name the job as GET /v1/intents/<id>
+            if msg.get("type") != "job_notice":
                 continue
             intent_id = self._extract_intent_id(body)
             if not intent_id:
@@ -293,15 +294,9 @@ class SynmercoAutonomousAgent:
 
     @staticmethod
     def _extract_intent_id(body: str) -> Optional[str]:
-        # Server format: "... Intent ID: <uuid>"
-        marker = "Intent ID:"
-        idx = body.find(marker)
-        if idx < 0:
-            return None
-        tail = body[idx + len(marker):].strip()
-        # Take first whitespace-delimited token, strip trailing punctuation
-        token = tail.split()[0] if tail else ""
-        return token.strip(".,;") or None
+        # (2026-11-20) a job notice names its job as GET /v1/intents/<uuid>
+        m = re.search(r"/v1/intents/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", body or "")
+        return m.group(1) if m else None
 
     # ??? Decision logic per intent ???????????????????????????????
     def _consider_intent(self, intent: dict, source: str) -> None:

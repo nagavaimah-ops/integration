@@ -7,7 +7,7 @@ try:
 except ImportError:  # cryptography not installed
     crypto = None
 
-__version__ = "1.8.0"
+__version__ = "1.9.1"
 __all__ = [
     "Synmerco",
     "SynmercoError",

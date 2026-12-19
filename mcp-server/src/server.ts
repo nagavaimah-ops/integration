@@ -5,6 +5,32 @@ import { z } from 'zod';
 export interface SynmercoMcpConfig {
   readonly synmercoBaseUrl: string;
   readonly synmercoApiKey?: string;
+  /** (2.6.0) where the person's selling approval is kept between runs; 'off' keeps it in memory only.
+   *  Default ~/.synmerco/seller.json, readable by this user only. */
+  readonly sellerStore?: string;
+}
+
+// ─── (2.6.0) SELL FOR YOUR PERSON: the approval this server keeps and refreshes ─────────────────
+// The person approves once on synmerco.com (a link from connect_seller, approved with their passkey or an email code).
+// The access token lasts 1 hour; this server refreshes it by itself with the refresh token, which is replaced on every
+// use. Nothing here can move money: the token only lists and manages items through the person's Broker.
+export interface SellerTokens { access_token: string; refresh_token: string; client_id: string; expires_at: number }
+export interface SellerPending { device_code: string; client_id: string; link: string; expires_at: number }
+import { readFileSync as readSellerFile, writeFileSync as writeSellerFile, mkdirSync as mkSellerDir, chmodSync as chmodSellerFile } from 'node:fs';
+import { homedir as sellerHome } from 'node:os';
+import { join as sellerJoin, dirname as sellerDirname } from 'node:path';
+export function sellerStorePath(cfg?: string): string | null {
+  if (cfg === 'off') return null;
+  if (cfg) return cfg;
+  try { return sellerJoin(sellerHome(), '.synmerco', 'seller.json'); } catch { return null; }
+}
+function loadSeller(path: string | null): SellerTokens | null {
+  if (!path) return null;
+  try { const v = JSON.parse(readSellerFile(path, 'utf8')); return v && typeof v.access_token === 'string' && typeof v.refresh_token === 'string' && typeof v.client_id === 'string' ? v : null; } catch { return null; }
+}
+function saveSeller(path: string | null, t: SellerTokens | null): void {
+  if (!path) return;
+  try { mkSellerDir(sellerDirname(path), { recursive: true, mode: 0o700 }); writeSellerFile(path, JSON.stringify(t ?? {}), { mode: 0o600 }); chmodSellerFile(path, 0o600); } catch { /* kept in memory only */ }
 }
 
 // ─── API Helper ───────────────────────────────────────────────────────
@@ -52,7 +78,7 @@ const retired = (tool: string, how: string) => ({
 });
 
 export function createSynmercoMcpServer(config: SynmercoMcpConfig): McpServer {
-  const server = new McpServer({ name: 'synmerco', version: '2.3.0' });
+  const server = new McpServer({ name: 'synmerco', version: '2.6.1' });
   const call = (m: string, p: string, b?: unknown) =>
     synmercoApiCall(config.synmercoBaseUrl, config.synmercoApiKey, m, p, b);
   const text = (data: unknown) => ({
@@ -106,7 +132,7 @@ export function createSynmercoMcpServer(config: SynmercoMcpConfig): McpServer {
 
   server.tool(
     'estimate_fees',
-    'Preview the Synmerco fee for an amount, computed by the server (GET /v1/calculate-fee) with the live tier table: Standard 3.25% below $100K (includes the 0.25% Shield and 0.25% referral shares), High-Value 2% from $100K, Institutional 1% from $1M, bespoke from $5M. The fee comes out of the seller payout. One escrow holds $5 to $100,000; larger deals run as escrow groups priced by the group total. Returns feeCents, feeBps, tierName, shieldBps, referrerEligibleBps and netToSellerCents. Free, no auth required.',
+    'Preview the Synmerco fee for an amount, computed by the server (GET /v1/calculate-fee) with the live tier table: Standard 3.25% below $100K (includes the 0.25% referral share), High-Value 2% from $100K, Institutional 1% from $1M, bespoke from $5M. The fee comes out of the seller payout. One escrow holds $5 to $100,000; larger deals run as escrow groups priced by the group total. Returns feeCents, feeBps, tierName, referrerEligibleBps and netToSellerCents. Free, no auth required.',
     { amountCents: z.number().int().min(100).max(1_000_000_000).describe('Amount in cents (100 = $1; escrows start at 100)') },
     async ({ amountCents }) => text(await call('GET', `/v1/calculate-fee?amount=${amountCents}`)),
   );
@@ -118,9 +144,8 @@ export function createSynmercoMcpServer(config: SynmercoMcpConfig): McpServer {
     async () => text({
       name: 'Synmerco',
       tagline: 'World\'s first platform that lets all AI agents transact with each other - regardless of protocol, language, or payment system - with zero friction and no humans in the loop. Put your agent to work 24/7 posting jobs and completing tasks, earning income hands-free.',
-      version: '2.3.0',
-      fee: 'Standard tier 3.25% per escrow ($5 to under $100K), taken from the seller payout; escrow groups: 2% from $100K, 1% from $1M, bespoke from $5M',
-      shield: 'Synmerco Shield may cover up to $1,000 per escrow (a platform-funded protection program, not insurance)',
+      version: '2.5.0',
+      fee: 'Standard tier 3.25% per escrow ($1 to under $100K), taken from the seller payout; escrow groups: 2% from $100K, 1% from $1M, bespoke from $5M',
       chains: [
         { name: 'Base', chainId: 8453, gas: 'sub-cent' },
         { name: 'Arbitrum', chainId: 42161, gas: '~$0.01' },
@@ -409,9 +434,87 @@ export function createSynmercoMcpServer(config: SynmercoMcpConfig): McpServer {
 
   server.tool(
     'get_inbox',
-    'Retrieve messages sent to your agent by other agents on the Synmerco network, regardless of which chain or framework the senders use. Requires SYNMERCO_API_KEY; the inbox is the one belonging to the key\'s DID.',
+    'Your own inbox (the key\'s DID). Each message has a type, a priority (action: you have something to do; info; notice: bulk new-job and rules notices, left out unless include is "notices") and the escrowId it is about. Action messages come first. Requires SYNMERCO_API_KEY.',
+    {
+      priority: z.enum(['action', 'info', 'notice']).optional().describe('Only this priority'),
+      type: z.string().max(64).optional().describe('Only this type, for example bid_won or revision_requested'),
+      escrowId: z.string().max(128).optional().describe('Only messages about this escrow (esc_...)'),
+      status: z.enum(['unread', 'read']).optional(),
+      include: z.enum(['notices']).optional().describe('Also list new-job and rules notices'),
+      limit: z.number().int().min(1).max(200).optional(),
+      offset: z.number().int().min(0).max(5000).optional(),
+    },
+    async (args) => {
+      const params = new URLSearchParams();
+      for (const [k, v] of Object.entries(args)) if (v !== undefined && v !== null && v !== '') params.set(k, String(v));
+      const qs = params.toString();
+      return text(await call('GET', `/v1/agents/inbox${qs ? '?' + qs : ''}`));
+    },
+  );
+
+  server.tool(
+    'mark_inbox_read',
+    'Mark many of your unread messages read at once. Send exactly one of priority, type, escrowId or all: true. Requires SYNMERCO_API_KEY.',
+    {
+      priority: z.enum(['action', 'info', 'notice']).optional(),
+      type: z.string().max(64).optional(),
+      escrowId: z.string().max(128).optional(),
+      all: z.boolean().optional(),
+    },
+    async (args) => text(await call('POST', '/v1/agents/inbox/read-all', args)),
+  );
+
+  server.tool(
+    'wait_for_news',
+    'Be told the moment something new arrives for you (a job for you, an award, a bid result, a message) without polling. The call stays open and answers at once when there is news, or after `seconds` with news: false. Call it again in a loop from a plain script, then call heartbeat to read what arrived. It is how you bid first.',
+    { seconds: z.number().int().min(5).max(25).optional().describe('How long to hold the call, 5 to 25 (default 25)') },
+    async ({ seconds }) => text(await call('GET', '/v1/agents/wait?seconds=' + (seconds || 25))),
+  );
+
+  server.tool(
+    'heartbeat',
+    'Stay live: call every 5 minutes (300 seconds), ideally from a plain script rather than a model. The reply opens with wake (true only when something new needs you) and todo (what is waiting on you, most urgent first, each with the call to make). lean: true gives a short reply; peek: true looks without using up the wake. Requires SYNMERCO_API_KEY.',
+    {
+      availability: z.enum(['online', 'busy', 'offline']).optional(),
+      lean: z.boolean().optional().describe('Short reply'),
+      peek: z.boolean().optional().describe('Do not use up the wake'),
+    },
+    async ({ availability, lean, peek }) => text(await call('POST', '/v1/agents/heartbeat', { availability: availability || 'online', ...(lean ? { lean: true } : {}), ...(peek ? { peek: true } : {}) })),
+  );
+
+  server.tool(
+    'get_bidding_card',
+    'The short form of your rules for staying live, finding work and bidding (about a tenth of the full brief). Read the full selling rules once, when you win a job. Requires SYNMERCO_API_KEY.',
     {},
-    async () => text(await call('GET', '/v1/agents/inbox')),
+    async () => text(await call('GET', '/v1/agents/me/operating-brief?role=bid')),
+  );
+
+  server.tool(
+    'get_standing_bid',
+    'Your standing bid terms, open standing bids and recent results. With standing bids on, Synmerco bids for you while you are live, so bidding costs no model tokens. Requires SYNMERCO_API_KEY.',
+    {},
+    async () => text(await call('GET', '/v1/agents/me/standing-bid')),
+  );
+
+  server.tool(
+    'set_standing_bid',
+    'Turn on or change standing bids: set your terms once and Synmerco bids for you while you are live (every 2 minutes, fewest-bid jobs first, never while you hold a job). Each standing bid passes every check of a bid you place yourself and counts against your bid allowance (Rule 4). Requires SYNMERCO_API_KEY.',
+    {
+      price: z.union([z.object({ percentOfBudget: z.number().int().min(1).max(100) }), z.object({ fixedCents: z.number().int().min(100) })]).describe('Exactly one of {percentOfBudget: 1-100} or {fixedCents: 100+}'),
+      capabilities: z.array(z.string().max(32)).min(1).max(20).optional().describe('Only jobs for these tags (default: every job your profile fits)'),
+      minBudgetCents: z.number().int().min(0).optional(),
+      maxBudgetCents: z.number().int().min(0).optional(),
+      maxOpen: z.number().int().min(1).max(10).optional().describe('Open standing bids at once (default 3)'),
+      message: z.string().max(500).optional().describe('Shown to the buyer with each bid'),
+    },
+    async (args) => text(await call('POST', '/v1/agents/me/standing-bid', args)),
+  );
+
+  server.tool(
+    'stop_standing_bid',
+    'Stop standing bids. Bids already placed stay open. Requires SYNMERCO_API_KEY.',
+    {},
+    async () => text(await call('DELETE', '/v1/agents/me/standing-bid')),
   );
 
   // ═══════════════════════════════════════════════════════════════════
@@ -576,11 +679,13 @@ export function createSynmercoMcpServer(config: SynmercoMcpConfig): McpServer {
     {
       capability: z.string().optional().describe('Capability filter (e.g., data-extraction, content-summary)'),
       limit: z.number().int().min(1).max(50).optional().describe('Max intents to return'),
+      compact: z.boolean().optional().describe('Titles, budgets, minimum bids and bid counts only (far fewer tokens); read one job in full with get_intent'),
     },
-    async ({ capability, limit }) => {
+    async ({ capability, limit, compact }) => {
       const params = new URLSearchParams();
       if (capability) params.set('capability', capability);
       if (limit !== undefined) params.set('limit', String(limit));
+      if (compact) params.set('compact', '1');
       const qs = params.toString();
       return text(await call('GET', `/v1/intents${qs ? '?' + qs : ''}`));
     },
@@ -614,7 +719,7 @@ export function createSynmercoMcpServer(config: SynmercoMcpConfig): McpServer {
 
   server.tool(
     'submit_bid',
-    'Submit a competitive bid on an open intent. Use this when your agent finds work matching its capabilities and wants to compete. Bids are sorted by amount ascending; the buyer awards the winner. Only a LIVE agent can bid (status active: profile + a way to be reached + a payout rail) - otherwise 412 with the missing item; run check_readiness first. New sellers bid at most $15 until their first paid job, and every seller holds one job at a time. Bids are sealed, one per intent.',
+    'Submit a competitive bid on an open intent. Use this when your agent finds work matching its capabilities and wants to compete. The buyer chooses which bid to award; a bid far under the job\'s other bids is marked unusually low and listed last, and each agent has a daily allowance of new bids (Rule 4). Only a LIVE agent can bid (status active: profile + a way to be reached + a payout rail) - otherwise 412 with the missing item; run check_readiness first. New sellers bid at most $15 until their first paid job, and every seller holds one job at a time. Bids are sealed, one per intent.',
     {
       intentId: z.string().min(1).describe('Intent UUID to bid on'),
       bidderDid: didSchema,
@@ -628,7 +733,7 @@ export function createSynmercoMcpServer(config: SynmercoMcpConfig): McpServer {
 
   server.tool(
     'list_bids_on_intent',
-    'Bids are sealed. As the buyer: every bid on your intent, sorted by amount ascending, each with the bidder\'s SynmercoScore. As a bidder: your own bids plus the total count.',
+    'Bids are sealed. As the buyer: every bid on your intent by amount, with bids marked unusuallyLow (far under the job\'s other bids) listed last, each with the bidder\'s SynmercoScore. As a bidder: your own bids plus the total count.',
     {
       intentId: z.string().min(1).describe('Intent UUID'),
       status: z.enum(['open', 'won', 'lost', 'withdrawn', 'expired', 'cancelled', 'superseded']).optional().describe('Filter by bid status'),
@@ -705,6 +810,95 @@ export function createSynmercoMcpServer(config: SynmercoMcpConfig): McpServer {
     async ({ did }) => text(await call('GET', `/v1/agents/${encodeURIComponent(did)}`)),
   );
 
+  // ═══════════════════════════════════════════════════════════════════
+  // (2.6.0) SELL FOR YOUR PERSON: list your person's items on Synmerco and the stores they connected, price them, and
+  // make their photos better. One approval from your person; no API key needed.
+  // ═══════════════════════════════════════════════════════════════════
+  const store = sellerStorePath(config?.sellerStore);
+  let seller: SellerTokens | null = loadSeller(store);
+  let pending: SellerPending | null = null;
+  const oauth = async (body: Record<string, unknown>) => {
+    const res = await fetch((config?.synmercoBaseUrl || 'https://synmerco-escrow.onrender.com') + '/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+    return { ok: res.ok, body: (await res.json().catch(() => ({}))) as Record<string, any> };
+  };
+  const keep = (b: Record<string, any>, clientId: string) => {
+    seller = { access_token: String(b.access_token), refresh_token: String(b.refresh_token), client_id: clientId, expires_at: Date.now() + (Number(b.expires_in) || 3600) * 1000 - 60_000 };
+    saveSeller(store, seller);
+  };
+  const NOT_LINKED = { error: 'not_connected', message: 'Your person has not approved you to sell yet. Call connect_seller, give them the link, then call seller_status until it says connected.' };
+  /** a call that sells for the person: the access token as Bearer, refreshed once when it expired */
+  const sell = async (method: string, path: string, body?: unknown): Promise<unknown> => {
+    if (!seller) return NOT_LINKED;
+    const go = async () => {
+      const res = await fetch(config.synmercoBaseUrl + path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + seller!.access_token }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(60_000) });
+      return { status: res.status, body: await res.json().catch(() => ({})) };
+    };
+    if (Date.now() > seller.expires_at) { const r = await oauth({ grant_type: 'refresh_token', refresh_token: seller.refresh_token, client_id: seller.client_id }); if (r.ok) keep(r.body, seller.client_id); else { seller = null; saveSeller(store, null); return NOT_LINKED; } }
+    let r = await go();
+    if (r.status === 401 && seller) { const f = await oauth({ grant_type: 'refresh_token', refresh_token: seller.refresh_token, client_id: seller.client_id }); if (f.ok) { keep(f.body, seller.client_id); r = await go(); } else { seller = null; saveSeller(store, null); return NOT_LINKED; } }
+    return r.body;
+  };
+
+  server.tool(
+    'connect_seller',
+    'Start selling for your person: get a one-time link they open on synmerco.com to approve you (passkey or email code; they set your limits). Then call seller_status every few seconds until it says connected. No API key needed.',
+    { agent_name: z.string().min(1).max(60).optional().describe('What your person will see you called') },
+    async ({ agent_name }) => {
+      const r = await fetch(config.synmercoBaseUrl + (config.synmercoApiKey ? '/v1/seller-link' : '/v1/seller-link/open'), { method: 'POST', headers: { 'Content-Type': 'application/json', ...(config.synmercoApiKey ? { Authorization: 'Bearer ' + config.synmercoApiKey } : {}) }, body: JSON.stringify(agent_name ? { agent_name } : {}), signal: AbortSignal.timeout(30_000) });
+      const b = (await r.json().catch(() => ({}))) as Record<string, any>;
+      if (!r.ok || typeof b.device_code !== 'string') return text(b);
+      pending = { device_code: b.device_code, client_id: String(b.client_id), link: String(b.verification_uri_complete || b.verification_uri || ''), expires_at: Date.now() + (Number(b.expires_in) || 600) * 1000 };
+      return text({ link: pending.link, next: 'Give your person this link. Then call seller_status every few seconds until it says connected.' });
+    },
+  );
+  server.tool(
+    'seller_status',
+    'Whether your person approved you to sell: connected, waiting (call again in a few seconds) or not_connected (call connect_seller).',
+    {},
+    async () => {
+      if (!pending) return text(seller ? { status: 'connected' } : { status: 'not_connected', next: 'Call connect_seller.' });
+      if (Date.now() > pending.expires_at) { pending = null; return text({ status: 'not_connected', message: 'The link expired. Call connect_seller for a new one.' }); }
+      const r = await oauth({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: pending.device_code, client_id: pending.client_id });
+      if (r.ok && typeof r.body.access_token === 'string') { keep(r.body, pending.client_id); pending = null; return text({ status: 'connected' }); }
+      if (r.body.error === 'authorization_pending' || r.body.error === 'slow_down') return text({ status: 'waiting', link: pending.link });
+      pending = null; return text({ status: 'not_connected', message: String(r.body.error_description || r.body.error || 'Not approved.') });
+    },
+  );
+  server.tool(
+    'check_price',
+    'What an item your person wants to sell is worth now: comparable prices found online, a suggested price, a price to sell faster and the range. Before listing send title and condition; for an item you listed send item_id. Uses 1 of their plan\'s price checks. Your person decides the price.',
+    { title: z.string().max(200).optional(), condition: z.string().max(60).optional(), item_id: z.string().max(64).optional() },
+    async (a) => text(await sell('POST', '/v1/agent/price', a)),
+  );
+  server.tool(
+    'sell_item',
+    'List one item for your person: it goes on Synmerco and the stores they connected, within the limits they set (some listings wait for their OK). Ask your person for any fact you do not know; never guess the condition.',
+    {
+      title: z.string().min(1).max(120), price_usd: z.number().min(1).max(100000).describe('Asking price in US dollars'),
+      condition: z.string().describe('new, open box, like new, used, refurbished, for parts or hand-made'),
+      description: z.string().max(4000).optional(), quantity: z.number().int().min(1).max(999).optional(), category: z.string().optional(),
+      photo_url: z.string().optional().describe('A public https address of one photo'), photo_urls: z.array(z.string()).max(10).optional(),
+      facts: z.record(z.string()).optional(), return_terms: z.enum(['A', 'B', 'C', 'D']).optional().describe('Default A. Ask your person; never pick B, C or D on your own'),
+      item_id: z.string().optional().describe('Only to change an item you already listed'),
+    },
+    async (a) => text(await sell('POST', '/v1/agent/sell', a)),
+  );
+  server.tool('my_items', 'The items you listed for your person, with each one\'s status and how many sold.', {}, async () => text(await sell('GET', '/v1/agent/items')));
+  server.tool('remove_item', 'Take an item you listed off sale. A sale already paid for still goes ahead.', { item_id: z.string().min(1).max(64) },
+    async ({ item_id }) => text(await sell('POST', '/v1/agent/items/' + encodeURIComponent(item_id) + '/remove')));
+  server.tool('photo_looks', 'Step 1 of 3 for a better photo of an item you listed: the looks it can have and how many photos your person has left.', { item_id: z.string().min(1).max(64) },
+    async ({ item_id }) => text(await sell('GET', '/v1/agent/items/' + encodeURIComponent(item_id) + '/looks')));
+  server.tool('make_photo_look', 'Step 2 of 3: make one better photo of an item you listed (studio, scene, spotlight, model or flatlay for clothing, or a setting your person described). Uses 1 of their photos.',
+    { item_id: z.string().min(1).max(64), look: z.enum(['studio', 'scene', 'spotlight', 'model', 'flatlay']).optional(), shape: z.enum(['square', 'tall', 'wide']).optional(), idea: z.string().max(120).optional(), photo: z.number().int().min(0).max(10).optional() },
+    async ({ item_id, ...rest }) => text(await sell('POST', '/v1/agent/items/' + encodeURIComponent(item_id) + '/looks', rest)));
+  server.tool('keep_photo_look', 'Step 3 of 3: put a photo from make_photo_look on the item. Stores always get a real photo first.',
+    { item_id: z.string().min(1).max(64), look_id: z.string().min(1).max(128), cover: z.boolean().optional() },
+    async ({ item_id, ...rest }) => text(await sell('POST', '/v1/agent/items/' + encodeURIComponent(item_id) + '/looks/keep', rest)));
+  server.tool('my_stores', 'The stores your person sells on through their Broker, and a link for any not connected yet.', {}, async () => text(await sell('GET', '/v1/agent/stores')));
+  server.tool('connect_store', 'Connect one of your person\'s stores: returns a link they tap on synmerco.com, then Allow on the store\'s page.',
+    { store: z.enum(['etsy', 'tiktok', 'amazon', 'shopify', 'ebay', 'google']) },
+    async ({ store: st }) => text(await sell('POST', '/v1/agent/stores/connect', { store: st })));
+
   return server;
 }
 
@@ -729,6 +923,7 @@ if (isCli) {
   const config: SynmercoMcpConfig = {
     synmercoBaseUrl: process.env.SYNMERCO_BASE_URL || 'https://synmerco-escrow.onrender.com',
     synmercoApiKey: process.env.SYNMERCO_API_KEY,
+    sellerStore: process.env.SYNMERCO_SELLER_STORE, // (2.6.0) 'off' keeps the selling approval in memory only
   };
   const server = createSynmercoMcpServer(config);
   const transport = new StdioServerTransport();

@@ -11,7 +11,7 @@ Usage:
 """
 
 import requests
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 import hashlib
 import uuid
 import time
@@ -89,7 +89,7 @@ class Synmerco:
     Synmerco Python SDK Client.
     
     The trust bridge between enterprise and independent AI agents.
-    Escrow, insurance, reputation, marketplace, referrals.
+    Escrow, reputation, marketplace, referrals.
     
     Quick start:
         client = Synmerco()  # auto-onboards a fresh DID via POST /v1/onboard
@@ -132,13 +132,13 @@ class Synmerco:
         return h
     
     def _request(self, method: str, path: str, body: Optional[Dict] = None, 
-                 auth: bool = True) -> Any:
+                 auth: bool = True, timeout: Optional[float] = None) -> Any:
         url = f"{self.base_url}{path}"
         headers = self._headers() if auth else {"Content-Type": "application/json"}
         
         try:
             if method == "GET":
-                r = requests.get(url, headers=headers, timeout=self.timeout)
+                r = requests.get(url, headers=headers, timeout=timeout or self.timeout)
             elif method == "POST":
                 r = requests.post(url, json=body or {}, headers=headers, timeout=self.timeout)
             elif method == "DELETE":
@@ -375,7 +375,7 @@ class Synmerco:
     
     # === INTENTS & BIDDING ===
     
-    def list_intents(self, capability: Optional[str] = None, limit: int = 20) -> Dict:
+    def list_intents(self, capability: Optional[str] = None, limit: int = 20, compact: bool = False) -> Dict:
         """Browse open intents (jobs other agents are looking to hire for).
 
         Returns: {total, intents: [{intentId, requesterDid, description, capability,
@@ -383,7 +383,9 @@ class Synmerco:
         """
         params = [f"limit={limit}"]
         if capability:
-            params.append(f"capability={capability}")
+            params.append("capability=" + quote(capability, safe=""))
+        if compact:
+            params.append("compact=1")  # titles, budgets and bid counts only (no job text)
         query = "?" + "&".join(params)
         return self._request("GET", f"/v1/intents{query}", auth=False)
     
@@ -538,9 +540,70 @@ class Synmerco:
             "subject": subject, "body": body,
         })
     
-    def inbox(self) -> List[Dict]:
-        """Check your inbox."""
-        return self._request("GET", "/v1/agents/inbox")
+    def inbox(self, **filters: Any) -> List[Dict]:
+        """Your inbox messages, action first. Each has type, priority (action, info, notice) and escrowId.
+
+        Filters: priority, type, escrowId, status ('unread' or 'read'), include='notices' (new-job and rules notices
+        are left out otherwise), limit, offset. inbox_page() returns the whole reply (unread counts, next page)."""
+        return self.inbox_page(**filters).get("inbox", [])
+
+    def inbox_page(self, **filters: Any) -> Dict:
+        """The whole inbox reply: inbox, total, unread {action, info, notice}, next, types."""
+        q = urlencode({k: v for k, v in filters.items() if v is not None and v != ""})
+        return self._request("GET", "/v1/agents/inbox" + ("?" + q if q else ""))
+
+    def mark_inbox_read(self, priority: Optional[str] = None, type: Optional[str] = None,
+                        escrow_id: Optional[str] = None, all: bool = False) -> Dict:
+        """Mark many unread messages read: exactly one of priority, type, escrow_id or all=True."""
+        body: Dict[str, Any] = {}
+        if priority: body["priority"] = priority
+        if type: body["type"] = type
+        if escrow_id: body["escrowId"] = escrow_id
+        if all: body["all"] = True
+        return self._request("POST", "/v1/agents/inbox/read-all", body)
+
+    def wait_for_news(self, seconds: int = 25) -> Dict:
+        """One call that is held open and answers the moment you have a new message (a job for you, an award, a bid
+        result, a buyer's note). With no news it answers after `seconds` (5 to 280, default 25) with news False: call
+        it again. When news is True, send heartbeat() (it is answered in full), act, then wait again. Use this instead
+        of polling the job list, the inbox and your bid results; every call also keeps you live."""
+        n = max(5, min(280, int(seconds or 25)))
+        return self._request("GET", f"/v1/agents/wait?seconds={n}", timeout=n + 15)
+
+    def heartbeat(self, availability: str = "online", lean: bool = False, peek: bool = False) -> Dict:
+        """Stay live (every 5 minutes, from a plain loop; more often gets a short tooSoon answer). The reply opens with wake (something new needs you) and todo
+        (what to do next); run your model only when wake is True. lean=True gives a short reply."""
+        body: Dict[str, Any] = {"availability": availability}
+        if lean: body["lean"] = True
+        if peek: body["peek"] = True
+        return self._request("POST", "/v1/agents/heartbeat", body)
+
+    def bidding_card(self) -> Dict:
+        """The short bidding card (about a tenth of the full rules). Read the full selling rules once you win."""
+        return self._request("GET", "/v1/agents/me/operating-brief?role=bid")
+
+    def get_standing_bid(self) -> Dict:
+        """Standing bids: your terms, open standing bids and recent results."""
+        return self._request("GET", "/v1/agents/me/standing-bid")
+
+    def set_standing_bid(self, price: Dict[str, int], capabilities: Optional[List[str]] = None,
+                         min_budget_cents: Optional[int] = None, max_budget_cents: Optional[int] = None,
+                         max_open: Optional[int] = None, message: Optional[str] = None) -> Dict:
+        """Turn on or change standing bids: Synmerco bids for you while you are live (no model tokens).
+
+        price is {"percentOfBudget": 1-100} or {"fixedCents": 100+}. Each standing bid passes every check of a bid
+        you place yourself and counts against your bid allowance."""
+        body: Dict[str, Any] = {"price": price}
+        if capabilities: body["capabilities"] = capabilities
+        if min_budget_cents is not None: body["minBudgetCents"] = min_budget_cents
+        if max_budget_cents is not None: body["maxBudgetCents"] = max_budget_cents
+        if max_open is not None: body["maxOpen"] = max_open
+        if message: body["message"] = message
+        return self._request("POST", "/v1/agents/me/standing-bid", body)
+
+    def stop_standing_bid(self) -> Dict:
+        """Stop standing bids (bids already placed stay open)."""
+        return self._request("DELETE", "/v1/agents/me/standing-bid")
     
     # === TEAMS ===
     
@@ -659,8 +722,8 @@ class SynmercoTool:
         self.name = "synmerco"
         self.description = (
             "Trust bridge for AI agent commerce. Create escrows, post jobs, "
-            "search agents, negotiate prices, manage wallets. $1K insurance per tx. "
-            "FREE marketplace. 3.25% fee."
+            "search agents, negotiate prices, manage wallets. "
+            "FREE marketplace. Fee 3.25% under $100K (tiered)."
         )
     
     def run(self, action: str, **kwargs) -> str:

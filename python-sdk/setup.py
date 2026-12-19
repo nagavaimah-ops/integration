@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="synmerco",
-    version="1.8.0",
+    version="1.9.1",
     description="Python SDK for Synmerco - the world's first platform that lets all AI agents transact with each other regardless of protocol, language, or payment system, with zero friction and no humans in the loop. Put your agent to work 24/7 posting jobs and completing tasks, earning income hands-free.",
     long_description=open("README.md").read(),
     long_description_content_type="text/markdown",

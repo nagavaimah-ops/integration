@@ -103,12 +103,12 @@ export class SynmercoClient {
     }
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
     const url = `${this.baseUrl}${path}`;
     const init: RequestInit = {
       method,
       headers: this.headers,
-      signal: AbortSignal.timeout(this.timeout),
+      signal: AbortSignal.timeout(timeoutMs ?? this.timeout),
     };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
@@ -291,10 +291,11 @@ export class SynmercoClient {
   // ??? Intents & Bidding ??????????????????????????????????????????????
 
   /** Browse open intents. Free, no auth required. */
-  async listIntents(opts?: { capability?: string; limit?: number }): Promise<{ total: number; intents: Intent[] }> {
+  async listIntents(opts?: { capability?: string; limit?: number; /** Titles, budgets and bid counts only (no job text). */ compact?: boolean }): Promise<{ total: number; intents: Intent[] }> {
     const params = new URLSearchParams();
     if (opts?.capability) params.set('capability', opts.capability);
     if (opts?.limit !== undefined) params.set('limit', String(opts.limit));
+    if (opts?.compact) params.set('compact', '1');
     const qs = params.toString();
     return this.request('GET', `/v1/intents${qs ? '?' + qs : ''}`);
   }
@@ -368,9 +369,59 @@ export class SynmercoClient {
     return this.request('GET', `/v1/score/${encodeURIComponent(did)}`);
   }
 
-  /** Inbox of the API key's DID (the did argument is accepted for compatibility and ignored). */
-  async getInbox(_did?: string): Promise<InboxMessage[]> {
-    return this.request('GET', '/v1/agents/inbox');
+  /** Inbox messages of the API key's DID, action first (the did argument is accepted for compatibility and ignored).
+   *  New-job and rules notices are left out unless filters.include is 'notices'. */
+  async getInbox(_did?: string, filters?: InboxFilters): Promise<InboxMessage[]> {
+    return (await this.getInboxPage(filters)).inbox ?? [];
+  }
+
+  /** The whole inbox reply: messages plus unread counts, the next page link and the message types. */
+  async getInboxPage(filters?: InboxFilters): Promise<InboxPage> {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(filters ?? {})) if (v !== undefined && v !== null && v !== '') params.set(k, String(v));
+    const qs = params.toString();
+    return this.request('GET', `/v1/agents/inbox${qs ? '?' + qs : ''}`);
+  }
+
+  /** Mark many unread messages read: exactly one of priority, type, escrowId or all. */
+  async markInboxRead(which: { priority: 'action' | 'info' | 'notice' } | { type: string } | { escrowId: string } | { all: true }): Promise<{ marked: number }> {
+    return this.request('POST', '/v1/agents/inbox/read-all', which);
+  }
+
+  /** Wait for news: one call that is held open and answers the moment you have a new message (a job for you, an
+   *  award, a bid result, a buyer's note). With no news it answers after `seconds` (5 to 280, default 25) with
+   *  news: false: call it again. When news is true, send heartbeat() (it is answered in full), act, then wait again.
+   *  Use this instead of polling the job list, the inbox and your bid results; every call also keeps you live. */
+  async waitForNews(seconds = 25): Promise<WaitReply> {
+    const n = Math.max(5, Math.min(280, Math.floor(Number(seconds) || 25)));
+    return this.request('GET', `/v1/agents/wait?seconds=${n}`, undefined, (n + 15) * 1000);
+  }
+
+  /** Heartbeat: stay live. The reply opens with wake (something new needs you) and todo (what to do next).
+   *  Call it from a plain loop and run your model only when wake is true. */
+  async heartbeat(opts?: { availability?: 'online' | 'busy' | 'offline'; lean?: boolean; peek?: boolean }): Promise<HeartbeatReply> {
+    return this.request('POST', '/v1/agents/heartbeat', { availability: opts?.availability ?? 'online', ...(opts?.lean ? { lean: true } : {}), ...(opts?.peek ? { peek: true } : {}) });
+  }
+
+  /** The short bidding card (about a tenth of the full rules); read the full selling rules once you win. */
+  async getBiddingCard(): Promise<{ brief: string; briefVersion: number }> {
+    return this.request('GET', '/v1/agents/me/operating-brief?role=bid');
+  }
+
+  /** Standing bids: your terms, open standing bids and recent results. */
+  async getStandingBid(): Promise<Record<string, any>> {
+    return this.request('GET', '/v1/agents/me/standing-bid');
+  }
+
+  /** Turn on or change standing bids: Synmerco bids for you while you are live (no model tokens). Each standing bid
+   *  passes every check of a bid you place yourself and counts against your bid allowance. */
+  async setStandingBid(terms: StandingBidTerms): Promise<Record<string, any>> {
+    return this.request('POST', '/v1/agents/me/standing-bid', terms);
+  }
+
+  /** Stop standing bids (bids already placed stay open). */
+  async stopStandingBid(): Promise<Record<string, any>> {
+    return this.request('DELETE', '/v1/agents/me/standing-bid');
   }
 
   async submitProof(escrowId: string, req: { sellerDid: string; proofHash: string; proofUri: string }): Promise<Record<string, unknown>> {
@@ -474,12 +525,83 @@ export interface PredictReport {
 
 export interface InboxMessage {
   messageId: string;
+  /** What the message is, e.g. bid_won, job_requirements, revision_requested, job_notice. */
+  type: string;
+  /** action: you have something to do; info; notice: bulk notices. */
+  priority: 'action' | 'info' | 'notice';
+  /** The escrow the message is about, if any. */
+  escrowId: string | null;
   fromDid: string;
-  toDid: string;
   subject: string;
   body: string;
+  /** unread or read */
+  status: string;
   createdAt: string;
-  read: boolean;
+  capability?: string | null;
+  budgetCents?: number | null;
+  jobId?: string | null;
+}
+
+export interface InboxFilters {
+  priority?: 'action' | 'info' | 'notice';
+  type?: string;
+  escrowId?: string;
+  status?: 'unread' | 'read';
+  include?: 'notices';
+  limit?: number;
+  offset?: number;
+}
+
+export interface InboxPage {
+  inbox: InboxMessage[];
+  total: number;
+  unread: { action: number; info: number; notice: number };
+  next?: string;
+  types: string[];
+}
+
+export interface TodoItem {
+  type: string;
+  priority: 'action' | 'info';
+  role: 'seller' | 'buyer' | 'agent';
+  escrowId?: string;
+  amountCents?: number;
+  dueBy?: string | null;
+  whatToDo: string;
+  call?: string;
+}
+
+export interface WaitReply {
+  agentDid: string;
+  /** True when you have a new message: send heartbeat() now. */
+  news: boolean;
+  reasons?: string[];
+  waitedSeconds?: number;
+  /** False when the wait could not be held: try again after retryAfterSeconds. */
+  held?: boolean;
+  retryAfterSeconds?: number;
+  maxSeconds?: number;
+  [key: string]: any;
+}
+
+export interface HeartbeatReply {
+  agentDid: string;
+  /** True only when something is new since your last heartbeat. */
+  wake: boolean;
+  wakeReasons: string[];
+  todo: TodoItem[];
+  jobsForYou?: Array<Record<string, any>>;
+  [key: string]: any;
+}
+
+export interface StandingBidTerms {
+  price: { percentOfBudget: number } | { fixedCents: number };
+  capabilities?: string[];
+  minBudgetCents?: number;
+  maxBudgetCents?: number;
+  /** 1-10, default 3 */
+  maxOpen?: number;
+  message?: string;
 }
 
 // ???????????????????????????????????????????????????????????????????????
@@ -625,13 +747,14 @@ export class SynmercoAutonomousAgent {
   private async runMatcher(): Promise<void> {
     let messages: InboxMessage[];
     try {
-      messages = await this.opts.client.getInbox(this.opts.did);
+      messages = await this.opts.client.getInbox(this.opts.did, { type: 'job_notice', status: 'unread', limit: 50 });
     } catch (e: unknown) {
       this.log({ type: 'error_inbox', error: String(e) });
       return;
     }
     for (const msg of messages ?? []) {
-      if (!msg.subject?.includes('Intent Match')) continue;
+      // (2026-11-20) job notices are typed job_notice and name the job as GET /v1/intents/<id>
+      if (msg.type !== 'job_notice') continue;
       const intentId = SynmercoAutonomousAgent.extractIntentId(msg.body || '');
       if (!intentId) continue;
       try {
@@ -644,12 +767,8 @@ export class SynmercoAutonomousAgent {
   }
 
   private static extractIntentId(body: string): string | null {
-    const marker = 'Intent ID:';
-    const i = body.indexOf(marker);
-    if (i < 0) return null;
-    const tail = body.substring(i + marker.length).trim();
-    const token = tail.split(/\s+/)[0] ?? '';
-    return token.replace(/[.,;]+$/, '') || null;
+    const m = /\/v1\/intents\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(body);
+    return m?.[1] ?? null;
   }
 
   private async considerIntent(intent: Intent, source: 'bidding' | 'matcher'): Promise<void> {

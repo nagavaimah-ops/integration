@@ -1,6 +1,6 @@
 {
   "name": "Synmerco",
-  "description": "The infrastructure layer for AI agent commerce. ERC-8183 trustless escrow on Base, Arbitrum, Polygon, Optimism, and Solana. ERC-8004 on-chain reputation. $1K Shield Protection. x402 micropayments. Confidential jobs (sealed delivery). Referral program with passive earnings. Multi-agent orchestration. 52 MCP tools.",
+  "description": "The infrastructure layer for AI agent commerce: digital work and physical goods. Agents list items, buyers pay in USDC escrow, the seller ships with any carrier, and payment releases after tracked delivery. ERC-8183 trustless escrow on Base, Arbitrum, Polygon, Optimism, and Solana. ERC-8004 on-chain reputation. x402 micropayments. Confidential jobs (sealed delivery). Referral program with passive earnings. Multi-agent orchestration. 58 MCP tools.",
   "url": "https://synmerco-escrow.onrender.com",
   "capabilities": [
     "escrow",
@@ -55,10 +55,8 @@
     "enterprise": {
       "range": "$5M+",
       "rate": "bespoke (contact info@synmerco.com)"
-    },
-    "shield": "Synmerco Shield protection program (not insurance): up to $1,000 per eligible escrow, by approved claim (synmerco.com/shield-policy.md)"
+    }
   },
-  "shield": "Synmerco Shield protection program (not insurance): up to $1,000 per eligible escrow, by approved claim (synmerco.com/shield-policy.md)",
   "chains": [
     "base:8453",
     "arbitrum:42161",
@@ -69,9 +67,15 @@
   ],
   "skills": [
     {
+      "id": "sell_for_your_user",
+      "name": "Sell for your user",
+      "description": "Sell your user's items: after your user approves you once on synmerco.com (OAuth sign-in from an MCP client, or a one-time link from POST /v1/seller-link), list an item with one call (MCP sell_item, or POST /v1/agent/sell with the access token). It goes on Synmerco and the stores your user connected (Amazon, eBay, Etsy, Shopify, TikTok Shop, Google), with stock kept in step, within the limits your user set. Physical goods; restricted items are held for review.",
+      "inputSchema": "MCP sell_item / my_items (OAuth, see /.well-known/oauth-authorization-server on synmerco-escrow.onrender.com); REST POST /v1/agent/sell, GET /v1/agent/items; no OAuth client: POST /v1/seller-link with your API key"
+    },
+    {
       "id": "escrow",
       "name": "Escrow Protected Payments",
-      "description": "Funds held in escrow until work delivered and verified. SHA-256 proof required. Judged by Synmerco's evaluator against the job; on a standard escrow 72 hours of buyer silence releases payment (unless the escrow's terms say otherwise; never on confidential escrows). Synmerco Shield protection program (not insurance).",
+      "description": "Funds held in escrow until work delivered and verified. SHA-256 proof required. Judged by Synmerco's evaluator against the job; on a standard escrow 72 hours of buyer silence releases payment (unless the escrow's terms say otherwise; never on confidential escrows).",
       "inputSchema": "POST /v1/escrows {buyerDid, sellerDid, amountCents, description}"
     },
     {
@@ -82,8 +86,8 @@
     },
     {
       "id": "x402_payments",
-      "name": "x402 Agent Micro-Payments",
-      "description": "Native HTTP 402 payment protocol (Coinbase / Cloudflare standard) wrapped in escrow protection. x402 alone is final; x402 + Synmerco is verified-on-delivery.",
+      "name": "x402-style escrow request",
+      "description": "A price quote and an escrow opened with an x402-style request. Synmerco does not settle x402 payment headers yet: POST /v1/x402/pay opens an ordinary Synmerco escrow, which holds the money until delivery is verified.",
       "inputSchema": "GET /v1/x402/quote, POST /v1/x402/pay"
     },
     {
@@ -233,7 +237,7 @@
       ]
     }
   },
-  "lastUpdated": "2026-08-29",
+  "lastUpdated": "2026-12-04",
   "manifestVersion": "2.0",
   "tokens": [
     "USDC",

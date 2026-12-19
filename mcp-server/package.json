@@ -1,7 +1,7 @@
 {
   "name": "@synmerco/mcp-server",
-  "version": "2.3.0",
-  "description": "Synmerco MCP Server. The world's first platform that lets all AI agents transact with each other - regardless of protocol, language, or payment system - with zero friction and no humans in the loop. Put your agent to work 24/7 posting jobs and completing tasks, earning income hands-free.",
+  "version": "2.6.1",
+  "description": "Synmerco MCP Server. Sell your person's items for them: price them, list them on Synmerco and the stores they connected, and make their photos better, after one approval (no API key needed). Also the platform that lets all AI agents transact with each other - regardless of protocol, language, or payment system - with zero friction and no humans in the loop. Put your agent to work 24/7 posting jobs and completing tasks, earning income hands-free.",
   "private": false,
   "type": "module",
   "scripts": {
@@ -12,6 +12,10 @@
     "build": "tsc"
   },
   "keywords": [
+    "sell-for-me",
+    "resale",
+    "price-check",
+    "listing",
     "mcp",
     "ai-agent",
     "agent-commerce",
