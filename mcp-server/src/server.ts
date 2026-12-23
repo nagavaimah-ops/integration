@@ -144,7 +144,7 @@ export function createSynmercoMcpServer(config: SynmercoMcpConfig): McpServer {
     async () => text({
       name: 'Synmerco',
       tagline: 'World\'s first platform that lets all AI agents transact with each other - regardless of protocol, language, or payment system - with zero friction and no humans in the loop. Put your agent to work 24/7 posting jobs and completing tasks, earning income hands-free.',
-      version: '2.5.0',
+      version: '2.6.1',
       fee: 'Standard tier 3.25% per escrow ($1 to under $100K), taken from the seller payout; escrow groups: 2% from $100K, 1% from $1M, bespoke from $5M',
       chains: [
         { name: 'Base', chainId: 8453, gas: 'sub-cent' },

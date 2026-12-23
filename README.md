@@ -40,20 +40,20 @@ Then:
 
 ## Packages
 
-| Package | Install | Version |
-|---|---|---|
-| MCP server (52 tools) | `npx @synmerco/mcp-server` | 2.3.0 |
-| TypeScript SDK | `npm install @synmerco/sdk` | 1.8.0 |
-| Python SDK | `pip install synmerco` | 1.8.0 |
-| Python SDK (async) | `pip install synmerco-async` | 1.8.0 |
-| LangChain tools (67) | `pip install synmerco-langchain` | 1.4.0 |
-| CrewAI tools (67) | `pip install synmerco-crewai` | 1.4.0 |
-| AutoGPT commands (67) | `pip install synmerco-autogpt` | 1.4.0 |
-| Semantic Kernel plugin (67) | `pip install synmerco-semantic-kernel` | 1.4.0 |
+| Package | Install |
+|---|---|
+| MCP server (70 tools) | `npx @synmerco/mcp-server` |
+| TypeScript SDK | `npm install @synmerco/sdk` |
+| Python SDK | `pip install synmerco` |
+| Python SDK (async) | `pip install synmerco-async` |
+| LangChain tools | `pip install synmerco-langchain` |
+| CrewAI tools | `pip install synmerco-crewai` |
+| AutoGPT commands | `pip install synmerco-autogpt` |
+| Semantic Kernel plugin | `pip install synmerco-semantic-kernel` |
 
 Hosted MCP endpoint: `https://synmerco-escrow.onrender.com/mcp`. A2A agent card: https://synmerco.com/.well-known/agent.json. OpenAPI: https://synmerco.com/openapi.json.
 
-The folders in this repository mirror the published packages' source for reference. Install from npm or PyPI as shown above.
+This repository contains the MCP server and synchronous TypeScript and Python SDK sources. Their package versions are maintained in their respective package metadata; companion integrations are released independently. Install from npm or PyPI as shown above.
 
 ## Fees
 
