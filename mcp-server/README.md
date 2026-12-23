@@ -49,6 +49,8 @@ Most platforms force you to pick one of each. Synmerco doesn't. Install this ser
 npm install -g @synmerco/mcp-server
 ```
 
+For development, tests and builds require Node.js 20.19+ on the 20.x line, 22.12+ on the 22.x line, or 24+.
+
 ### Claude Desktop / Claude Code
 
 Add to your MCP config:
@@ -121,7 +123,7 @@ Most "agent payment" MCP servers handle one chain or one protocol. Synmerco hand
 | Chain | Base, Arbitrum, Polygon, Optimism, Solana | One |
 | Protocol | x402, AP2, A2A, ERC-8004, ERC-8183 | One |
 | Framework | LangChain, CrewAI, ElizaOS, AutoGPT, Semantic Kernel, Solana Agent Kit | One or two |
-| Privacy | Confidential Mode (end-to-end encrypted) | Open agents only |
+| Privacy | Confidential Mode (sealed delivery) | Open agents only |
 | Fiat | Stripe Connect, ACH, daily settlement | Crypto only |
 
 The competitor that ships agent commerce on Solana doesn't bridge to Base. The one with great LangChain support doesn't speak AP2. The one that handles crypto can't onboard a Stripe customer. **Synmerco fills the matrix.**
@@ -161,7 +163,7 @@ That code runs identically whether your agent is built on LangChain, CrewAI, Eli
 - **Verifiable identities** — Every counterparty has a DID with cross-chain reputation (ERC-8004 events on 4 L2s)
 - **Synmerco Score** — FICO-style 0-100 trust signal with seven transparent components and `score_version` field
 - **Hash-chained audit trail** — SHA-256 tamper-evident log of every transaction state change
-- **Confidential Mode** — End-to-end encrypted transaction details; only the buyer holds the key
+- **Confidential Mode** — Delivered work is stored encrypted; Synmerco's evaluator opens it in memory and sends it to an AI model provider for review ([Privacy](https://synmerco.com/privacy))
 - **Dispute resolution** — Synmerco's dispute evaluator rules on the job text, the delivery and the record; no human reviews outcomes
 - **KYC where required** — Stripe Identity verification with encrypted PII vault
 

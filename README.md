@@ -42,7 +42,7 @@ Then:
 
 | Package | Install |
 |---|---|
-| MCP server (70 tools) | `npx @synmerco/mcp-server` |
+| MCP server | `npx @synmerco/mcp-server` |
 | TypeScript SDK | `npm install @synmerco/sdk` |
 | Python SDK | `pip install synmerco` |
 | Python SDK (async) | `pip install synmerco-async` |

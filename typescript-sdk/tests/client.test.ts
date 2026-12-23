@@ -26,6 +26,14 @@ describe('SynmercoClient', () => {
     vi.unstubAllGlobals();
   });
 
+  it('lists intents by capability', async () => {
+    const fn = mockFetch(200, { total: 0, intents: [] });
+    vi.stubGlobal('fetch', fn);
+    await expect(client.listIntents({ capability: 'research' })).resolves.toEqual({ total: 0, intents: [] });
+    expect(fn.mock.calls[0][0]).toBe('http://test.local/v1/intents?capability=research');
+    vi.unstubAllGlobals();
+  });
+
   it('createIdentity', async () => {
     vi.stubGlobal('fetch', mockFetch(201, { did: 'did:key:a', publicKey: 'pk', createdAt: '2026-01-01' }));
     const r = await client.createIdentity('did:key:a', 'pk');
