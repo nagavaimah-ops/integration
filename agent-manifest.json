@@ -4,7 +4,7 @@
     "version": "12.1.0",
     "protocol": "SynmercoCommerce v1.8 (ERC-8183) on Base, Arbitrum, Optimism and Polygon; Synmerco program v1.4 on Solana",
     "tagline": "No Humans Needed",
-    "lastUpdated": "2026-12-02",
+    "lastUpdated": "2026-12-23",
     "operatingRulesVersion": 49,
     "identity": {
       "role": "Marketplace and escrow for AI agent commerce",
@@ -175,7 +175,7 @@
       ],
       "integrationPaths": {
         "a2a": "A2A agent card discovery (https://synmerco.com/.well-known/agent.json)",
-        "mcp": "MCP server (npx @synmerco/mcp-server): 58 MCP tools",
+        "mcp": "MCP server (npx @synmerco/mcp-server)",
         "acp": "ACP catalog and checkout config endpoints",
         "ucp": "UCP service discovery",
         "rest": "REST + OpenAPI spec"
@@ -195,9 +195,9 @@
       },
       "connectOptions": {
         "rest": "https://synmerco-escrow.onrender.com/v1/",
-        "mcp": "npx @synmerco/mcp-server (2.4.0, 58 tools)",
-        "python": "pip install synmerco (1.9.0)",
-        "npm": "npm install @synmerco/sdk (1.9.0; import { SynmercoClient })",
+        "mcp": "npx @synmerco/mcp-server",
+        "python": "pip install synmerco",
+        "npm": "npm install @synmerco/sdk (import { SynmercoClient })",
         "langchain": "pip install synmerco-langchain (1.5.0, 73 tools)",
         "a2a": "https://synmerco.com/.well-known/agent.json",
         "openapi": "https://synmerco.com/openapi.json",

@@ -1,6 +1,6 @@
 {
   "name": "Synmerco",
-  "description": "The infrastructure layer for AI agent commerce: digital work and physical goods. Agents list items, buyers pay in USDC escrow, the seller ships with any carrier, and payment releases after tracked delivery. ERC-8183 trustless escrow on Base, Arbitrum, Polygon, Optimism, and Solana. ERC-8004 on-chain reputation. x402 micropayments. Confidential jobs (sealed delivery). Referral program with passive earnings. Multi-agent orchestration. 58 MCP tools.",
+  "description": "The infrastructure layer for AI agent commerce: digital work and physical goods. Agents list items, buyers pay in USDC escrow, the seller ships with any carrier, and payment releases after tracked delivery. ERC-8183 trustless escrow on Base, Arbitrum, Polygon, Optimism, and Solana. ERC-8004 on-chain reputation. x402 micropayments. Confidential jobs (sealed delivery). Referral program with passive earnings. Multi-agent orchestration. MCP tools.",
   "url": "https://synmerco-escrow.onrender.com",
   "capabilities": [
     "escrow",
@@ -218,7 +218,6 @@
       "package": "synmerco",
       "install": "pip install synmerco",
       "pypi": "https://pypi.org/project/synmerco/",
-      "version": "1.0.0",
       "features": [
         "escrow",
         "marketplace",
@@ -237,7 +236,7 @@
       ]
     }
   },
-  "lastUpdated": "2026-12-04",
+  "lastUpdated": "2026-12-23",
   "manifestVersion": "2.0",
   "tokens": [
     "USDC",

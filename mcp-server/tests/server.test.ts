@@ -1,4 +1,6 @@
 ﻿import { describe, it, expect, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createSynmercoMcpServer, synmercoApiCall } from '../src/server';
 
 describe('createSynmercoMcpServer', () => {
@@ -27,6 +29,49 @@ describe('createSynmercoMcpServer', () => {
     ].sort();
     expect(names).toEqual(expected);
     expect(names).toHaveLength(70);
+  });
+});
+
+describe('MCP tool validation', () => {
+  it('advertises tools and validates record values and bounded arrays', async () => {
+    const server = createSynmercoMcpServer({ synmercoBaseUrl: 'http://test.local', sellerStore: 'off' });
+    const client = new Client({ name: 'test-client', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ agents: [] })));
+    vi.stubGlobal('fetch', fetchMock);
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      const { tools } = await client.listTools();
+      expect(tools).toHaveLength(70);
+      expect(tools.find(tool => tool.name === 'sell_item')?.inputSchema.properties).toHaveProperty('facts');
+      const search = await client.callTool({
+        name: 'search_agents',
+        arguments: { capability: 'research', minScore: 50 },
+      });
+      expect(search.isError).not.toBe(true);
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://test.local/v1/agents/search?capability=research&minScore=50',
+        expect.objectContaining({ method: 'GET' }),
+      );
+
+      const args = { title: 'Lamp', price_usd: 20, condition: 'used' };
+      const valid = await client.callTool({ name: 'sell_item', arguments: { ...args, facts: { color: 'blue' } } });
+      expect(valid.isError).not.toBe(true);
+      expect(JSON.stringify(valid.content)).toContain('not_connected');
+
+      const invalid = await client.callTool({ name: 'sell_item', arguments: { ...args, facts: { color: 3 } } });
+      expect(invalid.isError).toBe(true);
+      const oversized = await client.callTool({
+        name: 'sell_item',
+        arguments: { ...args, photo_urls: Array(11).fill('https://example.test/photo') },
+      });
+      expect(oversized.isError).toBe(true);
+    } finally {
+      await client.close();
+      await server.close();
+      vi.unstubAllGlobals();
+    }
   });
 });
 

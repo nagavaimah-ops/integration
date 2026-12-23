@@ -135,14 +135,15 @@ class Synmerco:
                  auth: bool = True, timeout: Optional[float] = None) -> Any:
         url = f"{self.base_url}{path}"
         headers = self._headers() if auth else {"Content-Type": "application/json"}
+        request_timeout = self.timeout if timeout is None else timeout
         
         try:
             if method == "GET":
-                r = requests.get(url, headers=headers, timeout=timeout or self.timeout)
+                r = requests.get(url, headers=headers, timeout=request_timeout)
             elif method == "POST":
-                r = requests.post(url, json=body or {}, headers=headers, timeout=self.timeout)
+                r = requests.post(url, json=body or {}, headers=headers, timeout=request_timeout)
             elif method == "DELETE":
-                r = requests.delete(url, headers=headers, timeout=self.timeout)
+                r = requests.delete(url, headers=headers, timeout=request_timeout)
             else:
                 raise SynmercoError(f"Unsupported method: {method}")
             
